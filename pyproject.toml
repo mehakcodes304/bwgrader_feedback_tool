@@ -5,7 +5,7 @@ description = "Claude-assisted written feedback for nbgrader assignments on BW J
 readme = "README.md"
 license = { file = "LICENSE" }
 authors = [
-    { name = "Mehak", email = "mehak@ibmg.uni-stuttgart.de" }
+    { name = "Mehak Jain", email = "mehakostwal304@gmail.com" }
 ]
 requires-python = ">=3.12"
 dependencies = [

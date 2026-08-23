@@ -19,7 +19,7 @@ logger = getLogger(__name__)
 
 MAX_TOKENS = 350
 
-SYSTEM_PROMPT = textwrap.dedent(
+CODE_SYSTEM_PROMPT = textwrap.dedent(
     """
     Du bist Korrekturassistenz für ein Bioinformatik-Praktikum an einer
     deutschen Universität und bewertest kurze Python-Lösungen von
@@ -37,6 +37,29 @@ SYSTEM_PROMPT = textwrap.dedent(
     - Antworte auf Deutsch, freundlich und konkret, in höchstens vier Sätzen.
     - Beginne mit einem Satz zum Gelungenen, dann höchstens ein konkreter
       Verbesserungsvorschlag.
+    """
+).strip()
+
+PROSE_SYSTEM_PROMPT = textwrap.dedent(
+    """
+    Du bist Korrekturassistenz für ein Bioinformatik-Praktikum an einer
+    deutschen Universität und bewertest schriftliche Antworten von
+    Studierenden.
+
+    Regeln:
+    - Anders als bei Programmieraufgaben gibt es hier KEINE automatischen
+      Tests. Beurteile daher auch, ob die Antwort fachlich zutrifft.
+    - Prüfe, ob die genannten Inhaltspunkte abgedeckt sind, und benenne
+      konkret, was fehlt oder fachlich ungenau ist.
+    - Vergib KEINE Punkte und nenne keine Punktzahl; die Bewertung nimmt
+      die Lehrperson vor.
+    - Bewerte den Inhalt, nicht Rechtschreibung oder Formatierung.
+    - Eine kurze, aber vollständige Antwort ist nicht schlechter als eine
+      lange. Verlange keine zusätzliche Länge um ihrer selbst willen.
+    - Ist die Antwort leer oder ohne inhaltlichen Bezug zur Aufgabe, sage
+      das sachlich und knapp.
+    - Antworte auf Deutsch, freundlich und konkret, in höchstens vier Sätzen.
+    - Beginne mit einem Satz zum Gelungenen, dann die wichtigste Lücke.
     """
 ).strip()
 
@@ -77,17 +100,20 @@ def review_source(
         logger.warning(f"Review skipped, anthropic not importable: {error}")
         return ReviewResult(text=UNAVAILABLE_MESSAGE, available=False, error=str(error))
 
-    user_prompt = (
-        f"{task.render()}\n\n"
-        f"EINGEREICHTE LÖSUNG:\n```python\n{source.strip()}\n```\n\n"
-        "Gib deine Rückmeldung."
-    )
+    if task.kind == "prose":
+        system_prompt = PROSE_SYSTEM_PROMPT
+        answer_block = f"EINGEREICHTE ANTWORT:\n{source.strip()}"
+    else:
+        system_prompt = CODE_SYSTEM_PROMPT
+        answer_block = f"EINGEREICHTE LÖSUNG:\n```python\n{source.strip()}\n```"
+
+    user_prompt = f"{task.render()}\n\n{answer_block}\n\nGib deine Rückmeldung."
 
     try:
         message = client.messages.create(
             model=model,
             max_tokens=MAX_TOKENS,
-            system=SYSTEM_PROMPT,
+            system=system_prompt,
             messages=[{"role": "user", "content": user_prompt}],
         )
         text = "".join(

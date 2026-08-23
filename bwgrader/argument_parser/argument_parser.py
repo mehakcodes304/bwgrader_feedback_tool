@@ -26,8 +26,64 @@ class ArgumentParser:
 
         ArgumentParser._add_check_parser(subparsers)
         ArgumentParser._add_review_parser(subparsers)
+        ArgumentParser._add_batch_parser(subparsers)
 
         return parser
+
+    @staticmethod
+    def _add_batch_parser(subparsers) -> None:
+        """Attaches the 'batch' sub-command.
+
+        Args:
+            subparsers: The sub-parser collection to attach to.
+        """
+        batch = subparsers.add_parser(
+            "batch",
+            help="Review autograded submissions and write comments to the gradebook.",
+        )
+        batch.add_argument(
+            "--assignment",
+            required=True,
+            help="Assignment name as registered in nbgrader, e.g. Blatt_3.",
+        )
+        batch.add_argument(
+            "--tasks",
+            required=True,
+            help="JSON file mapping solution cell ids to task descriptions.",
+        )
+        batch.add_argument(
+            "--course-directory",
+            dest="course_directory",
+            default=".",
+            help="nbgrader course directory holding gradebook.db (default: current).",
+        )
+        batch.add_argument(
+            "--student",
+            default=None,
+            help="Review only this student. Useful for a first test run.",
+        )
+        batch.add_argument(
+            "--overwrite",
+            action="store_true",
+            help="Replace comments that already exist.",
+        )
+        batch.add_argument(
+            "--dry-run",
+            dest="dry_run",
+            action="store_true",
+            help="Print the reviews without writing to the gradebook.",
+        )
+        batch.add_argument(
+            "--environment-variable",
+            dest="environment_variable",
+            default=DEFAULT_ENVIRONMENT_VARIABLE,
+            help=f"Variable holding the API key (default: {DEFAULT_ENVIRONMENT_VARIABLE}).",
+        )
+        batch.add_argument(
+            "--model",
+            default=DEFAULT_MODEL,
+            help=f"Model identifier (default: {DEFAULT_MODEL}).",
+        )
 
     @staticmethod
     def _add_check_parser(subparsers) -> None:

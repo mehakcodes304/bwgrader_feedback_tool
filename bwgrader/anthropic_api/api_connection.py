@@ -41,9 +41,10 @@ class AnthropicAPI:
             )
             raise MissingAPIKeyError(
                 f"Environment variable '{environment_variable}' is not set. "
-                "On BW Jupyter it is injected into the autograding container "
-                "via Profile Management -> Pass environment, and is absent "
-                "from interactive kernels by design."
+                "For the 'batch' workflow, set it in your own shell before "
+                "running bwgrader. If you instead call the API from inside a "
+                "test cell, BW Jupyter injects it into the autograding "
+                "container only, and it is absent from interactive kernels."
             )
 
         if not key.startswith("sk-"):

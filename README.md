@@ -107,12 +107,61 @@ No key appears anywhere in the cell.
 
 ---
 
+## Recommended workflow: review after grading
+
+Putting the API key in the autograding container is a real exposure. nbgrader
+executes student-submitted code there, so a student can print `os.environ` and
+read the key. The `batch` sub-command avoids this by reviewing submissions
+*after* grading, from your own environment:
+
+```bash
+nbgrader autograde Blatt_3                              # assertions award the points
+export auto_grading_key='sk-ant-...'                    # your shell, not the container
+bwgrader batch --assignment Blatt_3 --tasks blatt_3.json
+nbgrader generate_feedback Blatt_3                      # comments appear in the HTML
+```
+
+Student code never runs in a process that holds the key. Test cells stay pure
+assertions, so no package install and no network access is needed during
+grading.
+
+The task file maps nbgrader solution cell ids to descriptions:
+
+```json
+{
+  "L3_1": {
+    "prompt": "Schreiben Sie eine Funktion get_aminoacids(), ...",
+    "focus": "Mengen (set) zur Entfernung von Redundanz",
+    "criteria": ["Nutzt set() statt manueller Duplikatprüfung",
+                 "Kommt ohne explizite Schleife aus"]
+  }
+}
+```
+
+Useful flags:
+
+| Flag | Effect |
+| --- | --- |
+| `--dry-run` | Print the reviews without writing to the gradebook |
+| `--student s1` | Review one student, for a first test run |
+| `--overwrite` | Replace comments that already exist |
+
+Comments are written to `auto_comment` in the gradebook, so they appear in
+formgrader and in the generated feedback HTML, and you can edit any of them by
+hand before releasing.
+
+Requires `nbgrader` to be importable. It is not a declared dependency, since
+the in-notebook use of this package does not need it.
+
+---
+
 ## Command line
 
 ```bash
 bwgrader check                  # is a key present in this environment?
 bwgrader check --live           # also send one real request
 bwgrader review --solution solution.py --task task.json
+bwgrader batch --assignment Blatt_3 --tasks blatt_3.json
 ```
 
 `bwgrader check` is the quickest way to confirm the autograding container
@@ -153,6 +202,9 @@ bwgrader_feedback_tool/
 │   ├── review/
 │   │   ├── review.py                       # review_function, review_source, run
 │   │   └── review_parameters.py
+│   ├── batch/
+│   │   ├── batch.py                        # offline review of autograded submissions
+│   │   └── batch_parameters.py
 │   └── check/
 │       ├── check.py
 │       └── check_parameters.py

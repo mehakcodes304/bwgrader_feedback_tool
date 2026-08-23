@@ -148,6 +148,150 @@ class TestPackageExports:
     def test_short_imports_available(self):
         import bwgrader
 
-        assert bwgrader.__version__ == "0.1.0"
+        assert bwgrader.__version__ == "0.3.0"
         assert bwgrader.Task is Task
         assert bwgrader.review_function is review_function
+
+
+class TestBatch:
+    def test_read_solution_cells_extracts_only_solutions(self, tmp_path):
+        import json
+
+        from bwgrader.batch.batch import read_solution_cells
+
+        notebook = {
+            "cells": [
+                {
+                    "cell_type": "code",
+                    "metadata": {"nbgrader": {"grade_id": "L3_1", "solution": True}},
+                    "source": ["def f():\n", "    return set()\n"],
+                },
+                {
+                    "cell_type": "code",
+                    "metadata": {"nbgrader": {"grade_id": "T3_1", "solution": False}},
+                    "source": ["assert f()\n"],
+                },
+                {"cell_type": "markdown", "metadata": {}, "source": ["text"]},
+            ]
+        }
+
+        path = tmp_path / "nb.ipynb"
+        path.write_text(json.dumps(notebook), encoding="utf-8")
+
+        cells = read_solution_cells(path)
+
+        assert list(cells) == ["L3_1"]
+        assert "return set()" in cells["L3_1"]
+
+    def test_load_tasks_builds_task_objects(self, tmp_path):
+        import json
+
+        from bwgrader.batch.batch import load_tasks
+
+        path = tmp_path / "tasks.json"
+        path.write_text(
+            json.dumps({"L3_1": {"prompt": "P", "focus": "F", "criteria": ["C"]}}),
+            encoding="utf-8",
+        )
+
+        tasks = load_tasks(path)
+
+        assert tasks["L3_1"].prompt == "P"
+        assert tasks["L3_1"].criteria == ["C"]
+
+    def test_load_tasks_tolerates_missing_optional_fields(self, tmp_path):
+        import json
+
+        from bwgrader.batch.batch import load_tasks
+
+        path = tmp_path / "tasks.json"
+        path.write_text(json.dumps({"L3_1": {"prompt": "P"}}), encoding="utf-8")
+
+        tasks = load_tasks(path)
+
+        assert tasks["L3_1"].focus == ""
+        assert tasks["L3_1"].criteria == []
+
+    def test_batch_parameters_derive_paths(self, tmp_path):
+        from bwgrader.batch.batch_parameters import BatchParameters
+
+        parameters = BatchParameters(
+            course_directory=tmp_path,
+            assignment="Blatt_3",
+            task_file=tmp_path / "t.json",
+            student=None,
+            overwrite=False,
+            dry_run=True,
+            environment_variable="auto_grading_key",
+            model="claude-sonnet-5",
+        )
+
+        assert parameters.gradebook_url.endswith("gradebook.db")
+        assert parameters.autograded_directory.name == "autograded"
+
+    def test_batch_command_parses(self):
+        from bwgrader.batch.batch_parameters import BatchParameters
+
+        args = ArgumentParser.create_parser().parse_args(
+            ["batch", "--assignment", "Blatt_3", "--tasks", "t.json", "--dry-run"]
+        )
+
+        parameters = BatchParameters.from_args(args)
+
+        assert args.command == "batch"
+        assert parameters.assignment == "Blatt_3"
+        assert parameters.dry_run is True
+        assert parameters.overwrite is False
+
+
+class TestProseTasks:
+    def test_prose_task_renders_expected_points(self):
+        task = Task(
+            prompt="Erläutern Sie, was geschieht.",
+            kind="prose",
+            expected_points=["Wiederholung der Elemente", "Neue Liste"],
+            criteria=["Nennt ein Beispiel"],
+        )
+
+        rendered = task.render()
+
+        assert "ERWARTETE INHALTSPUNKTE" in rendered
+        assert "- Wiederholung der Elemente" in rendered
+        assert "BEWERTUNGSKRITERIEN" in rendered
+        assert "STILKRITERIEN" not in rendered
+
+    def test_code_task_keeps_style_label(self):
+        rendered = Task(prompt="P", criteria=["C"]).render()
+
+        assert "STILKRITERIEN" in rendered
+        assert "BEWERTUNGSKRITERIEN" not in rendered
+
+    def test_default_kind_is_code(self):
+        assert Task(prompt="P").kind == "code"
+
+    def test_prose_review_degrades_without_key(self, monkeypatch):
+        monkeypatch.delenv("auto_grading_key", raising=False)
+
+        result = review_source(
+            "Die Liste wird wiederholt.",
+            Task(prompt="P", kind="prose"),
+        )
+
+        assert result.available is False
+
+    def test_load_tasks_reads_kind(self, tmp_path):
+        import json
+
+        from bwgrader.batch.batch import load_tasks
+
+        path = tmp_path / "t.json"
+        path.write_text(
+            json.dumps({"c1": {"prompt": "P", "kind": "prose",
+                               "expected_points": ["X"]}}),
+            encoding="utf-8",
+        )
+
+        tasks = load_tasks(path)
+
+        assert tasks["c1"].kind == "prose"
+        assert tasks["c1"].expected_points == ["X"]

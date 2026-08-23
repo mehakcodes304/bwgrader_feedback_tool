@@ -14,7 +14,7 @@ from bwgrader.models.review_result import ReviewResult
 from bwgrader.models.task import Task
 from bwgrader.review.review import review_function, review_source
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "AnthropicAPI",
