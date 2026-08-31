@@ -1,11 +1,11 @@
 [project]
 name = "bwgrader_feedback_tool"
-version = "0.1.0"
+version = "0.4.0"
 description = "Claude-assisted written feedback for nbgrader assignments on BW Jupyter"
 readme = "README.md"
 license = { file = "LICENSE" }
 authors = [
-    { name = "Mehak Jain", email = "mehakostwal304@gmail.com" }
+    { name = "Mehak", email = "mehak@ibmg.uni-stuttgart.de" }
 ]
 requires-python = ">=3.12"
 dependencies = [

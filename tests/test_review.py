@@ -148,7 +148,7 @@ class TestPackageExports:
     def test_short_imports_available(self):
         import bwgrader
 
-        assert bwgrader.__version__ == "0.3.0"
+        assert bwgrader.__version__ == "0.4.0"
         assert bwgrader.Task is Task
         assert bwgrader.review_function is review_function
 
@@ -256,7 +256,7 @@ class TestProseTasks:
         rendered = task.render()
 
         assert "ERWARTETE INHALTSPUNKTE" in rendered
-        assert "- Wiederholung der Elemente" in rendered
+        assert "1. Wiederholung der Elemente" in rendered
         assert "BEWERTUNGSKRITERIEN" in rendered
         assert "STILKRITERIEN" not in rendered
 
@@ -295,3 +295,154 @@ class TestProseTasks:
 
         assert tasks["c1"].kind == "prose"
         assert tasks["c1"].expected_points == ["X"]
+
+
+class TestParsing:
+    def test_parse_covered_reads_indices(self):
+        from bwgrader.review.review import parse_covered
+
+        assert parse_covered("ABGEDECKT: 1,3,4\nRUECKMELDUNG: gut", 5) == [1, 3, 4]
+
+    def test_parse_covered_handles_none(self):
+        from bwgrader.review.review import parse_covered
+
+        assert parse_covered("ABGEDECKT: KEINE\nRUECKMELDUNG: x", 5) == []
+
+    def test_parse_covered_clamps_out_of_range(self):
+        from bwgrader.review.review import parse_covered
+
+        assert parse_covered("ABGEDECKT: 0, 2, 99", 3) == [2]
+
+    def test_parse_covered_deduplicates(self):
+        from bwgrader.review.review import parse_covered
+
+        assert parse_covered("ABGEDECKT: 2, 2, 1", 3) == [1, 2]
+
+    def test_parse_covered_raises_without_label(self):
+        from bwgrader.review.review import parse_covered
+
+        try:
+            parse_covered("nonsense reply", 3)
+        except ValueError:
+            return
+
+        raise AssertionError("Expected ValueError")
+
+    def test_parse_feedback_extracts_text(self):
+        from bwgrader.review.review import parse_feedback
+
+        text = parse_feedback("ABGEDECKT: 1\nRUECKMELDUNG: Gut gemacht.")
+        assert text == "Gut gemacht."
+
+    def test_parse_feedback_handles_umlaut_label(self):
+        from bwgrader.review.review import parse_feedback
+
+        assert parse_feedback("RÜCKMELDUNG: Passt.") == "Passt."
+
+    def test_parse_feedback_falls_back_to_whole_reply(self):
+        from bwgrader.review.review import parse_feedback
+
+        assert parse_feedback("Nur Text.") == "Nur Text."
+
+
+class TestStripCommentMarkers:
+    def test_removes_hashes_and_blank_lines(self):
+        from bwgrader.answer.answer import strip_comment_markers
+
+        source = "\n# Erste Zeile.\n#   Zweite Zeile.\n\n## Dritte.\n"
+        assert strip_comment_markers(source) == (
+            "Erste Zeile.\nZweite Zeile.\nDritte."
+        )
+
+    def test_tolerates_missing_hash(self):
+        from bwgrader.answer.answer import strip_comment_markers
+
+        assert strip_comment_markers("\nOhne Raute.\n") == "Ohne Raute."
+
+    def test_empty_input_gives_empty_string(self):
+        from bwgrader.answer.answer import strip_comment_markers
+
+        assert strip_comment_markers("\n\n  \n") == ""
+
+
+class TestVerdict:
+    def test_assert_passed_raises_when_failed(self, capsys):
+        from bwgrader.models.verdict import Verdict
+
+        verdict = Verdict(text="Zu wenig.", passed=False, required=2, total=3)
+
+        try:
+            verdict.assert_passed()
+        except AssertionError as error:
+            assert "Zu wenig." in str(error)
+            assert "Zu wenig." in capsys.readouterr().out
+            return
+
+        raise AssertionError("Expected AssertionError")
+
+    def test_assert_passed_silent_when_passed(self, capsys):
+        from bwgrader.models.verdict import Verdict
+
+        Verdict(text="Gut.", passed=True, covered=[1, 2], required=2,
+                total=3).assert_passed()
+
+        assert "Gut." in capsys.readouterr().out
+
+
+class TestJudgeFailsOpen:
+    """A network fault must never cost a student their mark."""
+
+    def test_missing_key_passes_the_student(self, monkeypatch):
+        from bwgrader.review.review import judge_source
+
+        monkeypatch.delenv("auto_grading_key", raising=False)
+
+        verdict = judge_source(
+            "Irgendeine Antwort.",
+            Task(prompt="P", kind="prose", expected_points=["A", "B"]),
+        )
+
+        assert verdict.passed is True
+        assert verdict.available is False
+
+    def test_task_without_expected_points_passes(self, monkeypatch):
+        from bwgrader.review.review import judge_source
+
+        monkeypatch.delenv("auto_grading_key", raising=False)
+
+        verdict = judge_source("Antwort.", Task(prompt="P", kind="prose"))
+
+        assert verdict.passed is True
+
+
+class TestGradeAnswer:
+    def test_empty_answer_fails_without_api(self, monkeypatch):
+        """An empty answer is decided locally, with no API call."""
+        from bwgrader.answer.answer import grade_answer
+
+        monkeypatch.delenv("auto_grading_key", raising=False)
+
+        verdict = grade_answer(
+            Task(prompt="P", kind="prose", expected_points=["A", "B"])
+        )
+
+        assert verdict.passed is False
+        assert "keine Antwort" in verdict.text
+
+    def test_collect_answer_returns_empty_outside_ipython(self):
+        from bwgrader.answer.answer import collect_answer
+
+        assert collect_answer() == ""
+
+
+class TestThreshold:
+    def test_default_requires_all_points(self):
+        assert Task(prompt="P", expected_points=["A", "B", "C"]).threshold() == 3
+
+    def test_explicit_threshold_is_used(self):
+        task = Task(prompt="P", expected_points=["A", "B", "C"], required_points=2)
+        assert task.threshold() == 2
+
+    def test_threshold_cannot_exceed_total(self):
+        task = Task(prompt="P", expected_points=["A"], required_points=9)
+        assert task.threshold() == 1

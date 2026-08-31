@@ -1,5 +1,6 @@
 import inspect
 import json
+import re
 import textwrap
 
 from logging import getLogger
@@ -12,12 +13,44 @@ from bwgrader.anthropic_api.api_connection import (
     MissingAPIKeyError,
 )
 from bwgrader.models.review_result import ReviewResult
+from bwgrader.models.verdict import Verdict
 from bwgrader.models.task import Task
 from bwgrader.review.review_parameters import ReviewParameters
 
 logger = getLogger(__name__)
 
 MAX_TOKENS = 350
+
+JUDGE_SYSTEM_PROMPT = textwrap.dedent(
+    """
+    Du bist Korrekturassistenz für ein Bioinformatik-Praktikum an einer
+    deutschen Universität und prüfst schriftliche Antworten von
+    Studierenden.
+
+    Deine Aufgabe hat zwei Teile.
+
+    Erstens: Prüfe für jeden nummerierten Inhaltspunkt, ob die Antwort ihn
+    inhaltlich abdeckt. Es zählt der Sinn, nicht die Formulierung; eine
+    andere Wortwahl oder ein passendes Beispiel genügt. Ein Punkt gilt
+    nur dann als abgedeckt, wenn die Antwort ihn tatsächlich ausdrückt -
+    nicht, wenn er bloss nicht widerlegt wird. Enthält die Antwort einen
+    fachlichen Fehler, gilt der betroffene Punkt als nicht abgedeckt.
+
+    Zweitens: Formuliere eine kurze Rückmeldung auf Deutsch.
+
+    Regeln für die Rückmeldung:
+    - Höchstens vier Sätze, freundlich und konkret.
+    - Beginne mit einem Satz zum Gelungenen, dann die wichtigste Lücke.
+    - Nenne KEINE Punktzahl und kein Ergebnis wie "bestanden".
+    - Bewerte den Inhalt, nicht Rechtschreibung oder Formatierung.
+    - Eine kurze, aber vollständige Antwort ist nicht schlechter als eine
+      lange. Verlange keine zusätzliche Länge um ihrer selbst willen.
+
+    Antworte in genau diesem Format, ohne weiteren Text:
+    ABGEDECKT: <Komma-getrennte Nummern, oder KEINE>
+    RUECKMELDUNG: <dein Text>
+    """
+).strip()
 
 CODE_SYSTEM_PROMPT = textwrap.dedent(
     """
@@ -191,3 +224,161 @@ def run(parameters: ReviewParameters) -> None:
         parameters.model,
     )
     result.show()
+
+
+JUDGE_UNAVAILABLE_MESSAGE = (
+    "Die automatische Bewertung war nicht möglich. Die Aufgabe wurde "
+    "vorläufig als bestanden gewertet und wird von der Lehrperson geprüft."
+)
+
+
+def parse_covered(response: str, total: int) -> list[int]:
+    """Extracts the covered point indices from the model's reply.
+
+    Args:
+        response (str): The raw reply.
+        total (int): How many expected points the task defines.
+
+    Returns:
+        list[int]: Sorted, de-duplicated indices within 1..total.
+
+    Raises:
+        ValueError: If no ABGEDECKT line is present.
+    """
+    for line in response.splitlines():
+        stripped = line.strip()
+
+        if not stripped.upper().startswith("ABGEDECKT:"):
+            continue
+
+        _, _, values = stripped.partition(":")
+
+        if values.strip().upper() in {"KEINE", "NONE", "-", ""}:
+            return []
+
+        found = set()
+
+        for token in re.findall(r"\d+", values):
+            index = int(token)
+
+            if 1 <= index <= total:
+                found.add(index)
+
+        return sorted(found)
+
+    raise ValueError("The reply contained no ABGEDECKT line.")
+
+
+def parse_feedback(response: str) -> str:
+    """Extracts the feedback text from the model's reply.
+
+    Args:
+        response (str): The raw reply.
+
+    Returns:
+        str: The feedback, or the whole reply if the label is missing.
+    """
+    lines = response.splitlines()
+
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+
+        if stripped.upper().startswith(("RUECKMELDUNG:", "RÜCKMELDUNG:")):
+            _, _, first = stripped.partition(":")
+            rest = "\n".join(lines[index + 1:]).strip()
+
+            return (first.strip() + ("\n" + rest if rest else "")).strip()
+
+    return response.strip()
+
+
+def judge_source(
+    answer: str,
+    task: Task,
+    environment_variable: str = DEFAULT_ENVIRONMENT_VARIABLE,
+    model: str = DEFAULT_MODEL,
+) -> Verdict:
+    """Decides whether a written answer covers enough content points.
+
+    The model reports coverage; the threshold on the task decides the
+    outcome. Any failure awards the mark rather than withholding it.
+
+    Args:
+        answer (str): The student's written answer as plain text.
+        task (Task): The exercise, including expected_points.
+        environment_variable (str): Variable holding the Anthropic API key.
+        model (str): Model identifier to use.
+
+    Returns:
+        Verdict: The decision and the feedback. Never raises.
+    """
+    required = task.threshold()
+    total = len(task.expected_points)
+
+    if not total:
+        logger.warning("Task defines no expected_points; passing by default.")
+        return Verdict(
+            text="Für diese Aufgabe sind keine Inhaltspunkte hinterlegt.",
+            passed=True,
+            required=0,
+            total=0,
+            available=False,
+        )
+
+    try:
+        client = AnthropicAPI.create_from_environment(environment_variable)
+    except (MissingAPIKeyError, ImportError) as error:
+        logger.warning(f"Judging skipped: {error}")
+        return Verdict(
+            text=JUDGE_UNAVAILABLE_MESSAGE,
+            passed=True,
+            required=required,
+            total=total,
+            available=False,
+            error=str(error),
+        )
+
+    user_prompt = (
+        f"{task.render()}\n\n"
+        f"EINGEREICHTE ANTWORT:\n{answer.strip()}\n\n"
+        "Prüfe die Inhaltspunkte und gib deine Rückmeldung."
+    )
+
+    try:
+        message = client.messages.create(
+            model=model,
+            max_tokens=MAX_TOKENS,
+            system=JUDGE_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": user_prompt}],
+        )
+        response = "".join(
+            block.text for block in message.content if block.type == "text"
+        ).strip()
+
+        covered = parse_covered(response, total)
+        feedback = parse_feedback(response)
+
+        passed = len(covered) >= required
+
+        logger.info(
+            f"Judged: {len(covered)}/{total} covered, "
+            f"required {required}, passed={passed}"
+        )
+
+        return Verdict(
+            text=feedback,
+            passed=passed,
+            covered=covered,
+            required=required,
+            total=total,
+        )
+    except Exception as error:  # noqa: BLE001 - must never reach the test cell
+        logger.error(f"Judging failed: {type(error).__name__}: {error}")
+        return Verdict(
+            text=JUDGE_UNAVAILABLE_MESSAGE,
+            passed=True,
+            required=required,
+            total=total,
+            available=False,
+            error=f"{type(error).__name__}: {error}",
+        )

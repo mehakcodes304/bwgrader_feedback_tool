@@ -29,6 +29,25 @@ class Task:
     expected_points: list[str] = field(default_factory=list)
     """For prose tasks: the content points a full answer should mention."""
 
+    required_points: int | None = None
+    """How many expected_points must be covered to earn the mark.
+
+    None means all of them. Set this deliberately: it is the threshold
+    the grade depends on, and it is instructor policy rather than
+    something the model decides.
+    """
+
+    def threshold(self) -> int:
+        """The number of content points required to pass.
+
+        Returns:
+            int: required_points, or the total count when it is None.
+        """
+        if self.required_points is None:
+            return len(self.expected_points)
+
+        return max(0, min(self.required_points, len(self.expected_points)))
+
     def render(self) -> str:
         """Renders the task as the prompt section sent to the model.
 
@@ -41,7 +60,10 @@ class Task:
             sections.append(f"DIDAKTISCHER KERNPUNKT:\n{self.focus.strip()}")
 
         if self.expected_points:
-            bullets = "\n".join(f"- {point}" for point in self.expected_points)
+            bullets = "\n".join(
+                f"{index}. {point}"
+                for index, point in enumerate(self.expected_points, start=1)
+            )
             sections.append(f"ERWARTETE INHALTSPUNKTE:\n{bullets}")
 
         if self.criteria:
